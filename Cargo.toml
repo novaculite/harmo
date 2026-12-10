@@ -1,0 +1,19 @@
+[package]
+name = "harmo"
+version = "0.1.0"
+edition = "2024"
+description = "Zip files on macOS with Windows-compatible (NFC) filenames"
+license = "MIT"
+repository = "https://github.com/novaculite/harmo"
+publish = false
+
+[dependencies]
+libc = "0.2.191"
+unicode-normalization = "0.1.26"
+zip = { version = "9.9.0", default-features = false, features = ["deflate", "time"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
