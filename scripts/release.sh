@@ -11,6 +11,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# 터미널이 rustup 설치 전에 열렸어도 cargo/rustup을 찾도록
+[ -d "$HOME/.cargo/bin" ] && export PATH="$HOME/.cargo/bin:$PATH"
+command -v rustup >/dev/null || { echo "rustup이 없습니다: https://rustup.rs"; exit 1; }
+
 GITHUB_OWNER="${GITHUB_OWNER:-novaculite}"
 SIGN_IDENTITY="${SIGN_IDENTITY-Developer ID Application: Minjae Kwon (8L5J9964E5)}"
 NOTARY_PROFILE="${NOTARY_PROFILE-harmo-notary}"
