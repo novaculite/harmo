@@ -13,35 +13,64 @@ use std::process::ExitCode;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const HELP: &str = "\
-harmo — Windows 호환 ZIP 압축 (macOS NFD 파일명 → NFC)
+const HELP_EN: &str = "\
+harmo - zip files with Windows-compatible names (macOS NFD -> NFC)
+
+Usage:
+  harmo [options] <file or folder>...
+  harmo --install-service      Register the Finder Quick Action (menu name follows system language)
+  harmo --uninstall-service    Remove the Finder Quick Action only
+  harmo --uninstall            Remove the Quick Action and the harmo executable
+
+Options:
+  -o, --output <path>   ZIP to create (default: <name>.zip next to the first item,
+                        or Archive.zip (localized) for multiple items)
+      --notify          Show completion and errors as macOS notifications
+      --reveal          Select the created ZIP in Finder
+  -q, --quiet           Do not print renamed entries
+  -h, --help            Show this help
+  -V, --version         Show version
+
+What it does:
+  - Normalizes every path, and the ZIP file name, to Unicode NFC
+  - Sets the UTF-8 flag (general purpose bit 11) for non-ASCII names
+  - Replaces Windows-forbidden characters < > : \" / \\ | ? * and control characters with '_'
+  - Strips trailing spaces and dots; prefixes reserved names (CON, NUL, COM1 ...) with '_'
+  - Skips macOS-only files such as .DS_Store, ._* and __MACOSX
+  - Numbers names that differ only in case, e.g. 'name (2).ext'
+";
+
+const HELP_KO: &str = "\
+harmo - Windows 호환 ZIP 압축 (macOS NFD 파일명 -> NFC)
 
 사용법:
   harmo [옵션] <파일 또는 폴더>...
-  harmo --install-service      Finder 빠른 동작 설치 (메뉴 이름은 시스템 언어로)
+  harmo --install-service      Finder 빠른 동작 등록 (메뉴 이름은 시스템 언어로)
   harmo --uninstall-service    빠른 동작만 제거
-  harmo --uninstall            빠른 동작 + harmo 실행 파일 제거 (brew 설치는 brew로 안내)
+  harmo --uninstall            빠른 동작과 harmo 실행 파일 제거
 
 옵션:
-  -o, --output <경로>   만들 ZIP 경로 (기본: 첫 항목 옆에 <이름>.zip, 여러 개면 보관.zip/Archive.zip 등 시스템 언어)
-      --notify          완료/오류를 macOS 알림으로 표시 (빠른 동작에서 사용)
+  -o, --output <경로>   만들 ZIP 경로 (기본: 첫 항목 옆에 <이름>.zip, 여러 개면 보관.zip)
+      --notify          완료·오류를 macOS 알림으로 표시
+      --reveal          만든 ZIP을 Finder에서 선택해 보여 줌
   -q, --quiet           이름 변경 내역을 출력하지 않음
   -h, --help            도움말
   -V, --version         버전
 
 처리 내용:
-  · 모든 경로를 NFC로 정규화, ZIP 파일 이름도 NFC
-  · 비ASCII 이름에 UTF-8 플래그(general purpose bit 11) 설정
-  · Windows 금지 문자 < > : \" / \\ | ? * 와 제어문자 → '_'
-  · 끝의 공백·마침표 제거, 예약 이름(CON, NUL, COM1 …) 앞에 '_'
-  · .DS_Store, ._*, __MACOSX 등 macOS 전용 파일 제외
-  · 대소문자만 다른 이름 충돌 시 ' (2)' 등 번호 부여
+  - 모든 경로와 ZIP 파일 이름을 NFC로 정규화
+  - 비ASCII 이름에 UTF-8 플래그(general purpose bit 11) 설정
+  - Windows 금지 문자 < > : \" / \\ | ? * 와 제어문자를 '_'로 치환
+  - 끝의 공백·마침표 제거, 예약 이름(CON, NUL, COM1 ...) 앞에 '_'
+  - .DS_Store, ._*, __MACOSX 등 macOS 전용 파일 제외
+  - 대소문자만 다른 이름은 'name (2).ext'처럼 번호 부여
 ";
 
 struct Args {
     inputs: Vec<PathBuf>,
     output: Option<PathBuf>,
     notify: bool,
+    reveal: bool,
     quiet: bool,
 }
 
@@ -49,6 +78,7 @@ enum Cmd {
     Zip(Args),
     InstallService,
     UninstallService,
+    ExportService(PathBuf),
     Uninstall,
     Help,
     Version,
@@ -56,7 +86,7 @@ enum Cmd {
 
 fn parse() -> Result<Cmd, String> {
     let mut it = std::env::args_os().skip(1);
-    let mut a = Args { inputs: vec![], output: None, notify: false, quiet: false };
+    let mut a = Args { inputs: vec![], output: None, notify: false, reveal: false, quiet: false };
     let mut only_paths = false;
     while let Some(arg) = it.next() {
         let s = arg.to_string_lossy();
@@ -72,15 +102,20 @@ fn parse() -> Result<Cmd, String> {
             "--uninstall-service" => return Ok(Cmd::UninstallService),
             "--uninstall" => return Ok(Cmd::Uninstall),
             "--notify" => a.notify = true,
+            "--reveal" => a.reveal = true,
+            "--export-service" => {
+                let dir = it.next().ok_or(i18n::cli().need_path)?;
+                return Ok(Cmd::ExportService(PathBuf::from(dir)));
+            }
             "-q" | "--quiet" => a.quiet = true,
             "-o" | "--output" => {
-                a.output = Some(PathBuf::from(it.next().ok_or("-o 뒤에 경로가 필요합니다")?));
+                a.output = Some(PathBuf::from(it.next().ok_or(i18n::cli().need_path)?));
             }
-            other => return Err(format!("알 수 없는 옵션: {other}")),
+            other => return Err(format!("{}: {other}", i18n::cli().unknown_option)),
         }
     }
     if a.inputs.is_empty() {
-        return Err("압축할 파일이나 폴더를 지정하세요 (harmo --help)".into());
+        return Err(i18n::cli().no_input.into());
     }
     Ok(Cmd::Zip(a))
 }
@@ -95,7 +130,7 @@ fn main() -> ExitCode {
     };
     match cmd {
         Cmd::Help => {
-            print!("{HELP}");
+            print!("{}", if i18n::system_lang() == "ko" { HELP_KO } else { HELP_EN });
             ExitCode::SUCCESS
         }
         Cmd::Version => {
@@ -104,6 +139,7 @@ fn main() -> ExitCode {
         }
         Cmd::InstallService => report(service::install()),
         Cmd::UninstallService => report(service::uninstall()),
+        Cmd::ExportService(dir) => report(service::export(&dir)),
         Cmd::Uninstall => report(service::uninstall_all()),
         Cmd::Zip(a) => run_zip(a),
     }
@@ -131,11 +167,14 @@ fn run_zip(a: Args) -> ExitCode {
             if !rep.renamed.is_empty() {
                 msg.push_str(&format!(", {}", m.renamed.replace("{n}", &rep.renamed.len().to_string())));
                 if !a.quiet {
-                    eprintln!("이름 변경:");
+                    eprintln!("{}", i18n::cli().renamed_header);
                     for (from, to) in &rep.renamed {
                         eprintln!("  {from}  →  {to}");
                     }
                 }
+            }
+            if a.reveal {
+                service::reveal(&rep.zip_path);
             }
             if a.notify {
                 service::notify(&msg, false);

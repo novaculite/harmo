@@ -1,6 +1,6 @@
 [package]
 name = "harmo"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Zip files on macOS with Windows-compatible (NFC) filenames"
 license = "MIT"

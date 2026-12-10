@@ -1,5 +1,5 @@
 #!/bin/bash
-# harmo 릴리스: Universal 빌드 → 서명 → 공증 → zip → GitHub Release → tap Cask 갱신
+# harmo 릴리스: Universal 빌드 → 빠른 동작 번들 → 서명 → 공증 → zip → GitHub Release → tap Cask 갱신
 #
 # 사용: scripts/release.sh            (Cargo.toml의 version 사용)
 #
@@ -35,6 +35,8 @@ lipo -create -output "$DIST/pkg/harmo" \
   target/aarch64-apple-darwin/release/harmo \
   target/x86_64-apple-darwin/release/harmo
 cp README.md LICENSE "$DIST/pkg/"
+# Homebrew Cask의 service 항목으로 설치할 Finder 빠른 동작 번들
+"$DIST/pkg/harmo" --export-service "$DIST/pkg"
 lipo -info "$DIST/pkg/harmo"
 
 if [ -n "${SIGN_IDENTITY:-}" ]; then

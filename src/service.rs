@@ -1,7 +1,7 @@
 //! Finder 빠른 동작(Automator Quick Action) 설치/제거, macOS 알림
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,7 +15,7 @@ const MARKER: &str = "# harmo-quick-action";
 const COMMAND: &str = r#"# harmo-quick-action
 export LC_ALL=en_US.UTF-8
 for H in __SELF__ /opt/homebrew/bin/harmo /usr/local/bin/harmo "$HOME/.cargo/bin/harmo"; do
-  [ -x "$H" ] && exec "$H" --notify -q "$@"
+  [ -x "$H" ] && exec "$H" --notify --reveal -q "$@"
 done
 osascript -e 'display alert "harmo" message "harmo executable not found. Run: harmo --install-service (or brew reinstall --cask harmo)" as critical'
 exit 1
@@ -125,7 +125,7 @@ pub fn info_plist(name: &str) -> String {
     )
 }
 
-pub fn document_wflow() -> String {
+pub fn document_wflow(self_path: &str) -> String {
     let finder = "/System/Library/CoreServices/Finder.app";
     format!(
         r#"{PLIST_HEAD}<dict>
@@ -284,7 +284,7 @@ pub fn document_wflow() -> String {
 </dict>
 </plist>
 "#,
-        cmd = xml_escape(&COMMAND.replace("__SELF__", &self_path())),
+        cmd = xml_escape(&COMMAND.replace("__SELF__", self_path)),
         u1 = pseudo_uuid(1),
         u2 = pseudo_uuid(2),
         u3 = pseudo_uuid(3),
@@ -300,26 +300,52 @@ fn refresh_services() {
     }
 }
 
+/// 빠른 동작 번들(<dir>/<name>.workflow)을 만든다. 언어별 메뉴 이름 파일 포함.
+fn write_workflow(dir: &Path, name: &str, self_path: &str) -> Result<PathBuf, String> {
+    let wf = dir.join(format!("{name}.workflow"));
+    let contents = wf.join("Contents");
+    let io = |e: std::io::Error| format!("{}: {e}", wf.display());
+    if wf.exists() {
+        fs::remove_dir_all(&wf).map_err(io)?;
+    }
+    fs::create_dir_all(&contents).map_err(io)?;
+    fs::write(contents.join("Info.plist"), info_plist(name)).map_err(io)?;
+    fs::write(contents.join("document.wflow"), document_wflow(self_path)).map_err(io)?;
+    // 언어별 메뉴 이름: 시스템 언어를 바꿔도 Finder 메뉴가 따라감
+    for (l, n) in MENU_NAMES {
+        let d = contents.join("Resources").join(format!("{l}.lproj"));
+        fs::create_dir_all(&d).map_err(io)?;
+        fs::write(d.join("ServicesMenu.strings"), services_menu_strings(name, n)).map_err(io)?;
+    }
+    Ok(wf)
+}
+
 pub fn install() -> Result<String, String> {
-    let lang = i18n::system_lang();
-    let name = i18n::menu_name(lang);
+    let name = i18n::menu_name(i18n::system_lang());
     for old in installed_workflows() {
         fs::remove_dir_all(&old).map_err(|e| format!("{}: {e}", old.display()))?;
     }
-    let wf = services_dir()?.join(format!("{name}.workflow"));
-    let contents = wf.join("Contents");
-    let io = |e: std::io::Error| e.to_string();
-    fs::create_dir_all(&contents).map_err(io)?;
-    fs::write(contents.join("Info.plist"), info_plist(name)).map_err(io)?;
-    fs::write(contents.join("document.wflow"), document_wflow()).map_err(io)?;
-    // 언어별 메뉴 이름: 시스템 언어를 바꿔도 Finder 메뉴가 따라감
-    for (l, n) in MENU_NAMES {
-        let dir = contents.join("Resources").join(format!("{l}.lproj"));
-        fs::create_dir_all(&dir).map_err(io)?;
-        fs::write(dir.join("ServicesMenu.strings"), services_menu_strings(name, n)).map_err(io)?;
-    }
+    let dir = services_dir()?;
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let wf = write_workflow(&dir, name, &self_path())?;
     refresh_services();
     Ok(format!("Installed Quick Action \"{name}\": {}", wf.display()))
+}
+
+/// 배포용 빠른 동작 번들을 dir에 만든다 (Homebrew Cask의 service 항목용).
+/// 기본 이름은 영어, 다른 언어는 ServicesMenu.strings로 표시. 실행 파일은 brew 링크 경로에서 찾는다.
+pub fn export(dir: &Path) -> Result<String, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let wf = write_workflow(dir, i18n::menu_name("en"), "")?;
+    Ok(format!("Exported Quick Action: {}", wf.display()))
+}
+
+/// Finder에서 파일을 선택해 보여 준다.
+pub fn reveal(path: &Path) {
+    if cfg!(target_os = "macos") {
+        let _ = Command::new("open").arg("-R").arg(path)
+            .stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
 }
 
 pub fn uninstall() -> Result<String, String> {

@@ -67,6 +67,32 @@ pub fn archive_name(lang: &str) -> &'static str {
     }
 }
 
+/// 명령행 출력 문구 (한국어 / 그 외는 영어)
+pub struct Cli {
+    pub need_path: &'static str,
+    pub unknown_option: &'static str,
+    pub no_input: &'static str,
+    pub renamed_header: &'static str,
+}
+
+pub fn cli() -> Cli {
+    if system_lang() == "ko" {
+        Cli {
+            need_path: "-o 뒤에 경로가 필요합니다",
+            unknown_option: "알 수 없는 옵션",
+            no_input: "압축할 파일이나 폴더를 지정하세요 (harmo --help)",
+            renamed_header: "이름 변경:",
+        }
+    } else {
+        Cli {
+            need_path: "-o requires a path",
+            unknown_option: "unknown option",
+            no_input: "specify files or folders to zip (harmo --help)",
+            renamed_header: "Renamed:",
+        }
+    }
+}
+
 /// 알림 문구 (한국어 / 그 외는 영어)
 pub struct Msgs {
     pub files: &'static str,

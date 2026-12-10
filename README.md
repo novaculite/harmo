@@ -43,7 +43,7 @@ Requires macOS 11 or later. Universal binary for Apple Silicon and Intel, signed
 ### Finder
 
 Select files or folders, then **right-click → Quick Actions → Windows-Compatible Zip**.
-The ZIP is created next to the selection and a notification appears.
+The ZIP is created next to the selection and selected in Finder, and a notification is posted.
 
 | Selection | Result |
 |---|---|
@@ -70,6 +70,7 @@ harmo [options] <file or folder>...
   -o, --output <path>     Path of the ZIP to create
   -q, --quiet             Do not print renamed entries
       --notify            Show completion and errors as macOS notifications
+      --reveal            Select the created ZIP in Finder
       --install-service   Register the Finder Quick Action
       --uninstall-service Remove the Finder Quick Action
       --uninstall         Remove the Quick Action and the executable
@@ -99,6 +100,9 @@ Enable it in **System Settings → General → Login Items & Extensions → Find
 
 **The menu name did not change after switching the system language.**
 Run `harmo --install-service` again.
+
+**No notification banner appears.**
+Notifications are posted through Script Editor. Check **System Settings → Notifications → Script Editor** and Focus mode. The created ZIP is selected in Finder either way.
 
 **A "harmo executable not found" alert appears.**
 Run `brew reinstall --cask harmo`.
