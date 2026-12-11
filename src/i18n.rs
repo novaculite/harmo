@@ -70,6 +70,8 @@ pub fn archive_name(lang: &str) -> &'static str {
 /// 명령행 출력 문구 (한국어 / 그 외는 영어)
 pub struct Cli {
     pub need_path: &'static str,
+    pub need_value: &'static str,
+    pub bad_value: &'static str,
     pub unknown_option: &'static str,
     pub no_input: &'static str,
     pub renamed_header: &'static str,
@@ -79,6 +81,8 @@ pub fn cli() -> Cli {
     if system_lang() == "ko" {
         Cli {
             need_path: "-o 뒤에 경로가 필요합니다",
+            need_value: "옵션 뒤에 값이 필요합니다",
+            bad_value: "잘못된 값",
             unknown_option: "알 수 없는 옵션",
             no_input: "압축할 파일이나 폴더를 지정하세요 (harmo --help)",
             renamed_header: "이름 변경:",
@@ -86,11 +90,60 @@ pub fn cli() -> Cli {
     } else {
         Cli {
             need_path: "-o requires a path",
+            need_value: "option requires a value",
+            bad_value: "invalid value",
             unknown_option: "unknown option",
             no_input: "specify files or folders to zip (harmo --help)",
             renamed_header: "Renamed:",
         }
     }
+}
+
+/// 경고 목록을 사람이 읽을 문장으로. max_items개까지만 나열하고 나머지는 개수로.
+pub fn warnings_text(warns: &[crate::archive::Warn], max_items: usize) -> String {
+    use crate::archive::Warn;
+    let ko = system_lang() == "ko";
+    let mut long = vec![];
+    let mut cut = vec![];
+    let mut enc = vec![];
+    for w in warns {
+        match w {
+            Warn::LongPath { path, len } => {
+                long.push(if ko { format!("{path}  ({len}자)") } else { format!("{path}  ({len} chars)") })
+            }
+            Warn::Truncated { from, to } => cut.push(format!("{from}  →  {to}")),
+            Warn::Unencodable { from, to } => enc.push(format!("{from}  →  {to}")),
+        }
+    }
+    let sections: [(&str, &Vec<String>); 3] = if ko {
+        [
+            ("Windows에서 경로가 너무 길어 압축을 풀지 못할 수 있는 항목", &long),
+            ("Windows 이름 길이 제한(255자)에 맞춰 줄인 이름", &cut),
+            ("CP949로 표현할 수 없어 '_'로 바꾼 이름", &enc),
+        ]
+    } else {
+        [
+            ("Paths that may be too long to extract on Windows", &long),
+            ("Names shortened to Windows' 255-character limit", &cut),
+            ("Characters not available in CP949, replaced with '_'", &enc),
+        ]
+    };
+    let mut out = vec![];
+    for (title, items) in sections {
+        if items.is_empty() {
+            continue;
+        }
+        let mut block = format!("{title} ({}):", items.len());
+        for it in items.iter().take(max_items) {
+            block.push_str(&format!("\n  {it}"));
+        }
+        if items.len() > max_items {
+            let more = items.len() - max_items;
+            block.push_str(&if ko { format!("\n  …외 {more}개") } else { format!("\n  …and {more} more") });
+        }
+        out.push(block);
+    }
+    out.join("\n\n")
 }
 
 /// 알림 문구 (한국어 / 그 외는 영어)

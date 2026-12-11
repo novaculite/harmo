@@ -23,7 +23,10 @@ decomposed or garbled. The name *harmo* comes from Greek ἁρμός, "joint": i
 - **NFC normalization**: converts every path, and the ZIP file name itself, from NFD to NFC.
 - **UTF-8 flag**: marks non-ASCII names as UTF-8 in the ZIP header so extractors decode them correctly.
 - **Windows-safe names**: fixes forbidden characters, reserved names, trailing spaces and dots, and case-only collisions.
-- **No macOS clutter**: leaves out `.DS_Store`, `._*`, `__MACOSX` and similar files.
+- **No clutter**: leaves out macOS files (`.DS_Store`, `._*`, `__MACOSX`) and lock/cache files (`~$*.docx`, `Thumbs.db`, `desktop.ini`).
+- **Fast on media**: already-compressed files (JPG, HEIC, MP4, ZIP, PDF, DOCX, HWPX, …) are stored as-is instead of being compressed again.
+- **Long path warning**: warns about entries whose paths may be too long to extract on Windows.
+- **Legacy encoding**: optional CP949 file names for older Windows tools that ignore the UTF-8 flag.
 - **Finder Quick Action**: compress with a right-click and get a notification when done. The menu name follows the system language (11 languages).
 
 ## Installation
@@ -60,6 +63,8 @@ English · 한국어 · 日本語 · 简体中文 · 繁體中文 · Deutsch · 
 harmo report                        # → report.zip
 harmo a.hwp b.pdf photos            # → Archive.zip
 harmo -o ~/Desktop/send.zip docs    # custom output path
+harmo -0 photos                     # store only (fastest)
+harmo --encoding cp949 docs         # for old Windows tools
 ```
 
 ### Options
@@ -68,7 +73,10 @@ harmo -o ~/Desktop/send.zip docs    # custom output path
 harmo [options] <file or folder>...
 
   -o, --output <path>     Path of the ZIP to create
-  -q, --quiet             Do not print renamed entries
+  -0 ... -9               Compression level: 0 = store only, 6 = default, 9 = smallest
+      --encoding <enc>    File name encoding: utf-8 (default) or cp949
+      --path-limit <n>    Warn about paths longer than n characters (default 200, 0 = off)
+  -q, --quiet             Do not print renamed entries and warnings
       --notify            Show completion and errors as macOS notifications
       --reveal            Select the created ZIP in Finder
       --install-service   Register the Finder Quick Action
@@ -83,15 +91,18 @@ harmo [options] <file or folder>...
 | Input | Handling |
 |---|---|
 | Unicode names | Every path normalized to NFC |
-| Non-ASCII names | UTF-8 flag (general purpose bit 11) set in the ZIP header |
+| Non-ASCII names | UTF-8 flag (general purpose bit 11) set in the ZIP header, or CP949 with `--encoding cp949` |
 | Forbidden characters `< > : " / \ \| ? *` and control characters | Replaced with `_` |
 | Trailing spaces and dots | Removed |
 | Reserved names `CON` `PRN` `AUX` `NUL` `COM1–9` `LPT1–9` | Prefixed with `_` |
 | Names differing only in case | Numbered, e.g. `name (2).ext` |
-| `.DS_Store`, `._*`, `__MACOSX`, `.Spotlight-V100`, etc. | Excluded |
+| Names longer than 255 characters | Shortened, keeping the extension; still unique |
+| Paths longer than 200 characters | Warning (Windows may fail to extract them) |
+| `.DS_Store`, `._*`, `__MACOSX`, `~$*`, `Thumbs.db`, `desktop.ini`, etc. | Excluded |
 | Symbolic links | File links are stored with their target's contents; folder links are skipped |
 
 When a name changes for any reason other than NFC normalization, the original and new names are printed to the terminal.
+From Finder, long paths, shortened names and CP949 replacements are shown in a dialog after the ZIP is created.
 
 ## Troubleshooting
 

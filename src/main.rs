@@ -27,7 +27,11 @@ Options:
                         or Archive.zip (localized) for multiple items)
       --notify          Show completion and errors as macOS notifications
       --reveal          Select the created ZIP in Finder
-  -q, --quiet           Do not print renamed entries
+  -0 ... -9             Compression level: 0 = store only, 6 = default, 9 = smallest
+                        (already-compressed files such as JPG, MP4, ZIP, PDF are always stored)
+      --encoding <enc>  File name encoding: utf-8 (default) or cp949 for old Windows tools
+      --path-limit <n>  Warn about paths longer than n characters (default 200, 0 = off)
+  -q, --quiet           Do not print renamed entries and warnings
   -h, --help            Show this help
   -V, --version         Show version
 
@@ -36,7 +40,9 @@ What it does:
   - Sets the UTF-8 flag (general purpose bit 11) for non-ASCII names
   - Replaces Windows-forbidden characters < > : \" / \\ | ? * and control characters with '_'
   - Strips trailing spaces and dots; prefixes reserved names (CON, NUL, COM1 ...) with '_'
-  - Skips macOS-only files such as .DS_Store, ._* and __MACOSX
+  - Skips macOS-only files such as .DS_Store, ._* and __MACOSX,
+    and lock/cache files such as ~$*.docx, Thumbs.db and desktop.ini
+  - Shortens names longer than Windows' 255-character limit, keeping the extension
   - Numbers names that differ only in case, e.g. 'name (2).ext'
 ";
 
@@ -53,7 +59,11 @@ harmo - Windows 호환 ZIP 압축 (macOS NFD 파일명 -> NFC)
   -o, --output <경로>   만들 ZIP 경로 (기본: 첫 항목 옆에 <이름>.zip, 여러 개면 보관.zip)
       --notify          완료·오류를 macOS 알림으로 표시
       --reveal          만든 ZIP을 Finder에서 선택해 보여 줌
-  -q, --quiet           이름 변경 내역을 출력하지 않음
+  -0 ... -9             압축 수준: 0 = 저장만, 6 = 기본, 9 = 최대 압축
+                        (JPG, MP4, ZIP, PDF 등 이미 압축된 파일은 항상 저장만)
+      --encoding <인코딩> 파일 이름 인코딩: utf-8(기본) 또는 구형 Windows용 cp949
+      --path-limit <n>  n자를 넘는 경로 경고 (기본 200, 0 = 끔)
+  -q, --quiet           이름 변경 내역과 경고를 출력하지 않음
   -h, --help            도움말
   -V, --version         버전
 
@@ -62,12 +72,15 @@ harmo - Windows 호환 ZIP 압축 (macOS NFD 파일명 -> NFC)
   - 비ASCII 이름에 UTF-8 플래그(general purpose bit 11) 설정
   - Windows 금지 문자 < > : \" / \\ | ? * 와 제어문자를 '_'로 치환
   - 끝의 공백·마침표 제거, 예약 이름(CON, NUL, COM1 ...) 앞에 '_'
-  - .DS_Store, ._*, __MACOSX 등 macOS 전용 파일 제외
+  - .DS_Store, ._*, __MACOSX 등 macOS 전용 파일과
+    ~$*.docx, Thumbs.db, desktop.ini 등 잠금·캐시 파일 제외
+  - Windows 이름 길이 제한(255자)을 넘는 이름은 확장자를 살려 줄임
   - 대소문자만 다른 이름은 'name (2).ext'처럼 번호 부여
 ";
 
 struct Args {
     inputs: Vec<PathBuf>,
+    opts: archive::Opts,
     output: Option<PathBuf>,
     notify: bool,
     reveal: bool,
@@ -86,7 +99,7 @@ enum Cmd {
 
 fn parse() -> Result<Cmd, String> {
     let mut it = std::env::args_os().skip(1);
-    let mut a = Args { inputs: vec![], output: None, notify: false, reveal: false, quiet: false };
+    let mut a = Args { inputs: vec![], opts: archive::Opts::default(), output: None, notify: false, reveal: false, quiet: false };
     let mut only_paths = false;
     while let Some(arg) = it.next() {
         let s = arg.to_string_lossy();
@@ -108,6 +121,21 @@ fn parse() -> Result<Cmd, String> {
                 return Ok(Cmd::ExportService(PathBuf::from(dir)));
             }
             "-q" | "--quiet" => a.quiet = true,
+            lv if lv.len() == 2 && lv.as_bytes()[1].is_ascii_digit() => {
+                a.opts.level = lv.as_bytes()[1] - b'0';
+            }
+            "--encoding" => {
+                let v = it.next().ok_or(i18n::cli().need_value)?.to_string_lossy().to_lowercase();
+                a.opts.cp949 = match v.as_str() {
+                    "utf-8" | "utf8" => false,
+                    "cp949" | "euc-kr" | "uhc" => true,
+                    _ => return Err(format!("{}: {v} (utf-8, cp949)", i18n::cli().bad_value)),
+                };
+            }
+            "--path-limit" => {
+                let v = it.next().ok_or(i18n::cli().need_value)?.to_string_lossy().into_owned();
+                a.opts.path_limit = v.parse().map_err(|_| format!("{}: {v}", i18n::cli().bad_value))?;
+            }
             "-o" | "--output" => {
                 a.output = Some(PathBuf::from(it.next().ok_or(i18n::cli().need_path)?));
             }
@@ -159,7 +187,7 @@ fn report(r: Result<String, String>) -> ExitCode {
 }
 
 fn run_zip(a: Args) -> ExitCode {
-    match archive::build(&a.inputs, a.output.as_deref()) {
+    match archive::build(&a.inputs, a.output.as_deref(), &a.opts) {
         Ok(rep) => {
             let name = rep.zip_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let m = i18n::msgs(i18n::system_lang());
@@ -173,11 +201,19 @@ fn run_zip(a: Args) -> ExitCode {
                     }
                 }
             }
+            let warn_text = i18n::warnings_text(&rep.warnings, if a.notify { 5 } else { usize::MAX });
+            if !warn_text.is_empty() && !a.quiet {
+                eprintln!("{warn_text}");
+            }
             if a.reveal {
                 service::reveal(&rep.zip_path);
             }
             if a.notify {
                 service::notify(&msg, false);
+                // 경고는 알림 설정과 상관없이 보이도록 대화상자로
+                if !warn_text.is_empty() {
+                    service::alert(&format!("{msg}\n\n{warn_text}"));
+                }
             }
             println!("{}", rep.zip_path.display());
             ExitCode::SUCCESS

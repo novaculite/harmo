@@ -340,6 +340,24 @@ pub fn export(dir: &Path) -> Result<String, String> {
     Ok(format!("Exported Quick Action: {}", wf.display()))
 }
 
+/// 정보 대화상자 (알림 권한·집중 모드와 상관없이 표시됨)
+pub fn alert(msg: &str) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let title = i18n::menu_name(i18n::system_lang());
+    let _ = Command::new("osascript")
+        .args([
+            "-e", "on run argv",
+            "-e", "display alert (item 2 of argv) message (item 1 of argv) as warning",
+            "-e", "end run",
+            msg, title,
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// Finder에서 파일을 선택해 보여 준다.
 pub fn reveal(path: &Path) {
     if cfg!(target_os = "macos") {
